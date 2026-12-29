@@ -20,9 +20,9 @@ interface DoctorsAppointmentsViewProps {
   doctors: Doctor[];
   appointments: Appointment[];
   onSaveDoctor: (doctor: Doctor, isNew: boolean) => Promise<void>;
-  onDeleteDoctor: (id: string) => Promise<void>;
+  onDeleteDoctor: (id: string, reason?: string) => Promise<void>;
   onSaveAppointment: (appointment: Appointment, isNew: boolean) => Promise<void>;
-  onDeleteAppointment: (id: string) => Promise<void>;
+  onDeleteAppointment: (id: string, reason?: string) => Promise<void>;
   isGoogleMode: boolean;
 }
 
@@ -55,12 +55,14 @@ export const DoctorsAppointmentsView: React.FC<DoctorsAppointmentsViewProps> = (
   const [aptPrep, setAptPrep] = useState('');
   const [aptStatus, setAptStatus] = useState<AppointmentStatus>('รอนัด');
 
+  const [actionReason, setActionReason] = useState('');
   const [pendingAction, setPendingAction] = useState<{
     title: string;
     description: string;
     tone: 'primary' | 'danger';
     confirmLabel: string;
-    run: () => Promise<void>;
+    requiresReason?: boolean;
+    run: (reason?: string) => Promise<void>;
   } | null>(null);
 
   const profileDoctors = useMemo(() => {
@@ -335,15 +337,17 @@ export const DoctorsAppointmentsView: React.FC<DoctorsAppointmentsViewProps> = (
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setActionReason('');
                           setPendingAction({
                             title: 'ลบข้อมูลแพทย์?',
                             description: `คุณต้องการลบ "${doc.name}" ออกจากรายชื่อแพทย์ของ ${activeProfile.fullName} ใช่หรือไม่`,
                             tone: 'danger',
                             confirmLabel: 'ลบข้อมูล',
-                            run: async () => onDeleteDoctor(doc.id),
-                          })
-                        }
+                            requiresReason: true,
+                            run: async (reason) => onDeleteDoctor(doc.id, reason),
+                          });
+                        }}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                         title="ลบ"
                       >
@@ -533,15 +537,17 @@ export const DoctorsAppointmentsView: React.FC<DoctorsAppointmentsViewProps> = (
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              setActionReason('');
                               setPendingAction({
                                 title: 'ลบนัดหมายแพทย์?',
                                 description: `คุณต้องการลบนัดหมาย "${apt.topic}" ใช่หรือไม่`,
                                 tone: 'danger',
                                 confirmLabel: 'ลบนัดหมาย',
-                                run: async () => onDeleteAppointment(apt.id),
-                              })
-                            }
+                                requiresReason: true,
+                                run: async (reason) => onDeleteAppointment(apt.id, reason),
+                              });
+                            }}
                             className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                             title="ลบ"
                           >
@@ -564,12 +570,20 @@ export const DoctorsAppointmentsView: React.FC<DoctorsAppointmentsViewProps> = (
         description={pendingAction?.description || ''}
         tone={pendingAction?.tone || 'primary'}
         confirmLabel={pendingAction?.confirmLabel || 'ยืนยัน'}
+        showReasonInput={!!pendingAction?.requiresReason}
+        reasonValue={actionReason}
+        onReasonChange={setActionReason}
         onConfirm={async () => {
           const fn = pendingAction?.run;
+          const reason = actionReason;
           setPendingAction(null);
-          if (fn) await fn();
+          setActionReason('');
+          if (fn) await fn(reason);
         }}
-        onCancel={() => setPendingAction(null)}
+        onCancel={() => {
+          setPendingAction(null);
+          setActionReason('');
+        }}
       />
     </div>
   );

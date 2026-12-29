@@ -26,6 +26,7 @@ export const DEMO_SEED_DATABASE: HealthDatabase = {
         province: 'กรุงเทพมหานคร',
         postalCode: '10700',
       },
+      primaryHospital: 'โรงพยาบาลศิริราช (นพ. กิตติพงษ์ รักษาดี)',
       updatedAt: '2026-12-20T09:00:00.000Z',
     },
   ],
@@ -96,4 +97,5 @@ export const DEMO_SEED_DATABASE: HealthDatabase = {
       status: 'รอนัด',
     },
   ],
+  deletionLogs: [],
 };

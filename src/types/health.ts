@@ -26,6 +26,7 @@ export interface Profile {
   emergencyContactPhone: string;
   emergencyContactRelation: string;
   address: ThaiAddress;
+  primaryHospital?: string; // โรงพยาบาลประจำตัว / แพทย์ผู้ดูแล
   updatedAt: string;
 }
 
@@ -73,11 +74,26 @@ export interface LocalEmergencyUnit {
   isCustom?: boolean;
 }
 
+export interface DeletionLog {
+  id: string;
+  evidenceCode: string;
+  deletedAt: string;
+  actor: string;
+  targetType: 'ผู้ใช้งาน (Profile)' | 'บันทึกค่าสุขภาพ' | 'แพทย์ผู้รักษา' | 'นัดหมายแพทย์';
+  targetId: string;
+  targetRunNumber: string;
+  targetName: string;
+  reason: string;
+  storageMode: 'Google Sheet' | 'Local Demo';
+  snapshotSummary: string;
+}
+
 export interface HealthDatabase {
   profiles: Profile[];
   healthLogs: HealthLog[];
   doctors: Doctor[];
   appointments: Appointment[];
+  deletionLogs: DeletionLog[];
 }
 
 export type AuthMode = 'signed_out' | 'google' | 'demo';

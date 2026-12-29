@@ -2,12 +2,15 @@ import React, { useMemo } from 'react';
 import {
   Activity,
   CalendarClock,
+  ExternalLink,
   FileText,
   HeartPulse,
+  MapPin,
   Phone,
   ShieldAlert,
   UserPlus,
 } from 'lucide-react';
+import { buildGoogleMapsHospitalSearchUrl } from '../data/hospitalSuggestions';
 import { AppTab, Appointment, Doctor, HealthLog, Profile } from '../types/health';
 import {
   analyzeHealthLogsRuleBased,
@@ -229,9 +232,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <p>
                 <strong>ยาที่ทานประจำ:</strong> {activeProfile.regularMedications || '-'}
               </p>
+              {activeProfile.primaryHospital?.trim() && (
+                <p>
+                  <strong>โรงพยาบาลประจำตัว:</strong> {activeProfile.primaryHospital}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <a
+                href={buildGoogleMapsHospitalSearchUrl(activeProfile.address)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 whitespace-nowrap"
+              >
+                <MapPin className="h-3.5 w-3.5 text-teal-700" />
+                <span>ค้นหาโรงพยาบาลใกล้บ้าน (Google Maps)</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
             {activeProfile.emergencyContactPhone && (
-              <div className="pt-2">
+              <div className="pt-1">
                 <a
                   href={`tel:${activeProfile.emergencyContactPhone}`}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2 text-xs font-semibold text-white hover:bg-red-700"

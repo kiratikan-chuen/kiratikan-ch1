@@ -1,30 +1,51 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
+  Check,
   CheckCircle2,
+  Copy,
   Edit3,
+  ExternalLink,
+  FileCheck2,
+  Hospital,
   MapPin,
   Phone,
   Plus,
+  RefreshCw,
+  Search,
   ShieldAlert,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
+import {
+  buildGoogleMapsHospitalSearchUrl,
+  formatHospitalSearchQuery,
+  getHospitalSuggestionsByAddress,
+  HospitalSuggestion,
+} from '../data/hospitalSuggestions';
 import { BUILTIN_LOCAL_EMERGENCY_UNITS, THAI_PROVINCES } from '../data/thailandEmergency';
-import { BloodGroup, LocalEmergencyUnit, Profile } from '../types/health';
+import { BloodGroup, DeletionLog, LocalEmergencyUnit, Profile } from '../types/health';
 import {
   calculateAge,
   calculateBmi,
+  formatThaiDateTime,
   generateNextRunNumber,
 } from '../utils/healthCalculations';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  DeletionEvidencePanel,
+  formatDeletionEvidenceReceipt,
+} from './DeletionEvidencePanel';
 
 interface ProfileManagerProps {
   profiles: Profile[];
   activeProfileId: string;
   onSelectProfile: (id: string) => void;
   onSaveProfile: (profile: Profile, isNew: boolean) => Promise<void>;
-  onDeleteProfile: (id: string) => Promise<void>;
+  onDeleteProfile: (id: string, reason?: string) => Promise<DeletionLog | null>;
+  deletionLogs: DeletionLog[];
   customEmergencyUnits: LocalEmergencyUnit[];
   onGoToEmergency: () => void;
   isGoogleMode: boolean;
@@ -71,6 +92,7 @@ function createEmptyProfile(nextRunNumber: string): Profile {
       province: 'กรุงเทพมหานคร',
       postalCode: '',
     },
+    primaryHospital: '',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -81,6 +103,7 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   onSelectProfile,
   onSaveProfile,
   onDeleteProfile,
+  deletionLogs,
   customEmergencyUnits,
   onGoToEmergency,
   isGoogleMode,
@@ -94,6 +117,15 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   );
   const [pendingConfirmSave, setPendingConfirmSave] = useState(false);
   const [pendingDeleteProfile, setPendingDeleteProfile] = useState<Profile | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [lastDeletionEvidence, setLastDeletionEvidence] = useState<DeletionLog | null>(null);
+  const [copiedBannerReceipt, setCopiedBannerReceipt] = useState(false);
+  const [customMapsKeyword, setCustomMapsKeyword] = useState('');
+  const [pendingHospitalUpdate, setPendingHospitalUpdate] = useState<{
+    targetMode: 'draft' | 'profile';
+    suggestion: HospitalSuggestion;
+  } | null>(null);
+  const [showViewHospitalSuggestions, setShowViewHospitalSuggestions] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const liveAge = useMemo(() => calculateAge(draft.birthDate), [draft.birthDate]);
@@ -126,6 +158,26 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
       .slice(0, 3);
   }, [activeProfile, customEmergencyUnits]);
 
+  const draftHospitalMatches = useMemo(
+    () =>
+      getHospitalSuggestionsByAddress(
+        draft.address.province,
+        draft.address.district
+      ),
+    [draft.address.province, draft.address.district]
+  );
+
+  const activeHospitalMatches = useMemo(
+    () =>
+      activeProfile
+        ? getHospitalSuggestionsByAddress(
+            activeProfile.address.province,
+            activeProfile.address.district
+          )
+        : { exactDistrictMatches: [], provinceMatches: [], allMatches: [] },
+    [activeProfile]
+  );
+
   const handleOpenCreate = () => {
     setDraft(createEmptyProfile(generateNextRunNumber(profiles)));
     setFormMode('create');
@@ -134,9 +186,52 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   const handleOpenEdit = (prof: Profile) => {
     setDraft({
       ...prof,
+      primaryHospital: prof.primaryHospital || '',
       address: { ...prof.address },
     });
     setFormMode('edit');
+  };
+
+  const handleSelectSuggestionInDraft = (suggestion: HospitalSuggestion) => {
+    const existing = (draft.primaryHospital || '').trim();
+    if (existing && existing !== suggestion.name) {
+      setPendingHospitalUpdate({ targetMode: 'draft', suggestion });
+      return;
+    }
+    setDraft((prev) => ({ ...prev, primaryHospital: suggestion.name }));
+  };
+
+  const handleApplySuggestionToActiveProfile = (suggestion: HospitalSuggestion) => {
+    if (!activeProfile) return;
+    setPendingHospitalUpdate({ targetMode: 'profile', suggestion });
+  };
+
+  const executeHospitalUpdate = async () => {
+    if (!pendingHospitalUpdate) return;
+    const { targetMode, suggestion } = pendingHospitalUpdate;
+    setPendingHospitalUpdate(null);
+
+    if (targetMode === 'draft') {
+      setDraft((prev) => ({ ...prev, primaryHospital: suggestion.name }));
+      return;
+    }
+
+    if (targetMode === 'profile' && activeProfile) {
+      setIsSaving(true);
+      try {
+        await onSaveProfile(
+          {
+            ...activeProfile,
+            primaryHospital: suggestion.name,
+            updatedAt: new Date().toISOString(),
+          },
+          false
+        );
+        setShowViewHospitalSuggestions(false);
+      } finally {
+        setIsSaving(false);
+      }
+    }
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -168,13 +263,29 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
   const executeDelete = async () => {
     if (!pendingDeleteProfile) return;
     const id = pendingDeleteProfile.id;
+    const reason = deleteReason;
     setPendingDeleteProfile(null);
-    await onDeleteProfile(id);
+    setDeleteReason('');
+    const evidence = await onDeleteProfile(id, reason);
+    if (evidence) {
+      setLastDeletionEvidence(evidence);
+    }
     if (profiles.length <= 1) {
-      setDraft(createEmptyProfile('000001'));
+      setDraft(createEmptyProfile(generateNextRunNumber([])));
       setFormMode('create');
     } else {
       setFormMode('view');
+    }
+  };
+
+  const handleCopyBannerEvidence = async () => {
+    if (!lastDeletionEvidence) return;
+    try {
+      await navigator.clipboard.writeText(formatDeletionEvidenceReceipt(lastDeletionEvidence));
+      setCopiedBannerReceipt(true);
+      setTimeout(() => setCopiedBannerReceipt(false), 2200);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -185,18 +296,87 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">ข้อมูลบุคคลประจำตัว</h2>
           <p className="text-sm text-slate-500">
-            จัดการข้อมูลผู้ใช้งาน รหัสบุคคล 6 หลัก ประวัติแพ้ยา ที่อยู่ และสายด่วนฉุกเฉิน
+            เพิ่มหรือลบผู้ใช้งาน จัดการรหัสบุคคล 6 หลัก ประวัติแพ้ยา ที่อยู่ และหลักฐานการลบข้อมูล
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleOpenCreate}
-          className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap"
-        >
-          <UserPlus className="h-4 w-4" />
-          <span>เพิ่มบุคคลใหม่</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById('deletion-evidence-section')
+                ?.scrollIntoView({ behavior: 'smooth' })
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+          >
+            <FileCheck2 className="h-4 w-4 text-sky-600" />
+            <span className="tabular-nums">หลักฐานการลบ ({deletionLogs.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>เพิ่มผู้ใช้งานใหม่</span>
+          </button>
+        </div>
       </div>
+
+      {/* Recorded Deletion Evidence Confirmation Banner */}
+      {lastDeletionEvidence && (
+        <div className="rounded-2xl border border-teal-300 bg-teal-50/80 p-4 text-sm text-teal-950">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 font-bold text-teal-900">
+                <FileCheck2 className="h-4 w-4 text-teal-700" />
+                <span>บันทึกหลักฐานการลบข้อมูลเรียบร้อยแล้ว</span>
+              </div>
+              <p className="text-xs text-slate-700">
+                รหัสหลักฐาน:{' '}
+                <span className="font-mono font-bold text-sky-800 tabular-nums">
+                  {lastDeletionEvidence.evidenceCode}
+                </span>{' '}
+                &middot; ผู้ที่ถูกลบ: <strong>{lastDeletionEvidence.targetName}</strong> (รหัส{' '}
+                {lastDeletionEvidence.targetRunNumber}) &middot; เวลา{' '}
+                <span className="font-mono tabular-nums">
+                  {formatThaiDateTime(lastDeletionEvidence.deletedAt)}
+                </span>
+              </p>
+              <p className="text-xs text-slate-600">
+                เหตุผล: {lastDeletionEvidence.reason} &middot; {lastDeletionEvidence.snapshotSummary}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyBannerEvidence}
+                className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+              >
+                {copiedBannerReceipt ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>คัดลอกแล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>คัดลอกใบรับรอง</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastDeletionEvidence(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-white"
+                aria-label="ปิดแถบแจ้งเตือน"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Profiles Horizontal Cards */}
       {profiles.length > 0 && (
@@ -205,22 +385,25 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
             const isSelected = p.id === activeProfile?.id && formMode === 'view';
             const age = calculateAge(p.birthDate);
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
-                onClick={() => {
-                  onSelectProfile(p.id);
-                  setFormMode('view');
-                }}
-                className={`flex items-start justify-between rounded-2xl border p-4 text-left transition-colors ${
+                className={`flex items-start justify-between gap-2 rounded-2xl border p-4 transition-colors ${
                   isSelected
                     ? 'border-sky-500 bg-sky-50/70'
                     : 'border-slate-200 bg-white hover:border-sky-200'
                 }`}
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="font-mono text-xs font-semibold text-sky-700 tabular-nums">
-                    รหัส {p.runNumber}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectProfile(p.id);
+                    setFormMode('view');
+                  }}
+                  className="min-w-0 flex-1 text-left space-y-1"
+                >
+                  <div className="flex items-center gap-2 font-mono text-xs font-semibold text-sky-700 tabular-nums">
+                    <span>รหัส {p.runNumber}</span>
+                    {isSelected && <CheckCircle2 className="h-4 w-4 text-sky-600" />}
                   </div>
                   <div className="truncate text-base font-semibold text-slate-900">
                     {p.fullName}
@@ -228,9 +411,20 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                   <div className="text-xs text-slate-500">
                     {age ? age.label : 'ยังไม่ระบุวันเกิด'} &middot; กรุ๊ปเลือด {p.bloodGroup}
                   </div>
-                </div>
-                {isSelected && <CheckCircle2 className="h-5 w-5 shrink-0 text-sky-600" />}
-              </button>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteReason('');
+                    setPendingDeleteProfile(p);
+                  }}
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                  title={`ลบผู้ใช้งาน ${p.fullName}`}
+                  aria-label={`ลบผู้ใช้งาน ${p.fullName}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -572,6 +766,99 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
             </div>
           </div>
 
+          {/* Primary Hospital / Caregiver + Address-Based Suggestions (never auto-overwrites) */}
+          <div className="space-y-3 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="primary-hospital-input"
+                className="text-sm font-semibold text-slate-900"
+              >
+                โรงพยาบาลประจำตัว / แพทย์ผู้ดูแล
+              </label>
+              <span className="text-xs text-slate-500">
+                พิมพ์ระบุเองได้อย่างอิสระ หรือเลือกจากคำแนะนำตามที่อยู่ด้านล่าง (ระบบจะไม่ทับข้อมูลเดิมอัตโนมัติ)
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                id="primary-hospital-input"
+                type="text"
+                value={draft.primaryHospital || ''}
+                onChange={(e) => setDraft({ ...draft, primaryHospital: e.target.value })}
+                placeholder="เช่น โรงพยาบาลศิริราช (นพ. กิตติพงษ์) หรือระบุชื่อโรงพยาบาล/คลินิกเอง"
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-sky-500 focus:outline-none"
+              />
+              <a
+                href={buildGoogleMapsHospitalSearchUrl(draft.address)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-700 whitespace-nowrap"
+              >
+                <MapPin className="h-4 w-4" />
+                <span>ค้นหาโรงพยาบาลใกล้บ้าน (Google Maps)</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              คำค้นหา Google Maps ตามที่อยู่:{' '}
+              <span className="font-medium text-teal-800">
+                {formatHospitalSearchQuery(draft.address)}
+              </span>
+            </p>
+
+            <div className="rounded-xl border border-sky-100 bg-sky-50/50 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
+                  <Hospital className="h-4 w-4 text-sky-600" />
+                  <span>
+                    คำแนะนำโรงพยาบาลตามที่อยู่ ({draft.address.district ? `${draft.address.district}, ` : ''}
+                    {draft.address.province})
+                  </span>
+                </div>
+                {draft.primaryHospital?.trim() && (
+                  <span className="text-[11px] font-medium text-teal-800">
+                    คงข้อมูลเดิมไว้: {draft.primaryHospital}
+                  </span>
+                )}
+              </div>
+
+              {draftHospitalMatches.allMatches.length === 0 ? (
+                <p className="text-xs text-slate-600">
+                  ยังไม่พบข้อมูลโรงพยาบาลแนะนำเฉพาะสำหรับพื้นที่นี้ในฐานข้อมูลอ้างอิง คุณสามารถพิมพ์ระบุชื่อโรงพยาบาลประจำตัวหรือแพทย์ผู้ดูแลเองในช่องด้านบนได้โดยตรง
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {draftHospitalMatches.allMatches.slice(0, 6).map((h) => {
+                    const isExactDistrict = draftHospitalMatches.exactDistrictMatches.some(
+                      (m) => m.id === h.id
+                    );
+                    return (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-sky-100 bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-900">{h.name}</div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {h.type} &middot; {isExactDistrict ? `เขต/อ. ${h.district}` : h.province}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSuggestionInDraft(h)}
+                          className="shrink-0 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 whitespace-nowrap"
+                        >
+                          {draft.primaryHospital?.trim() ? 'ใช้ค่านี้' : 'เลือก'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
             {profiles.length > 0 && (
               <button
@@ -623,11 +910,14 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPendingDeleteProfile(activeProfile)}
+                  onClick={() => {
+                    setDeleteReason('');
+                    setPendingDeleteProfile(activeProfile);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>ลบ</span>
+                  <span>ลบผู้ใช้งาน</span>
                 </button>
               </div>
             </div>
@@ -691,21 +981,164 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
               </div>
             </div>
 
-            {/* Registered Address */}
-            <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <MapPin className="h-3.5 w-3.5 text-sky-600" />
-                <span>ที่อยู่ที่ลงทะเบียน</span>
+            {/* Registered Address & Primary Hospital */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <MapPin className="h-3.5 w-3.5 text-sky-600" />
+                  <span>ที่อยู่ที่ลงทะเบียน</span>
+                </div>
+                <p className="mt-1 text-slate-800">
+                  เลขที่ {activeProfile.address.houseNo || '-'}{' '}
+                  {activeProfile.address.moo ? `หมู่ ${activeProfile.address.moo}` : ''}{' '}
+                  แขวง/ตำบล {activeProfile.address.subdistrict || '-'}{' '}
+                  เขต/อำเภอ {activeProfile.address.district || '-'}{' '}
+                  จังหวัด {activeProfile.address.province || '-'}{' '}
+                  {activeProfile.address.postalCode}
+                </p>
               </div>
-              <p className="mt-1 text-slate-800">
-                เลขที่ {activeProfile.address.houseNo || '-'}{' '}
-                {activeProfile.address.moo ? `หมู่ ${activeProfile.address.moo}` : ''}{' '}
-                แขวง/ตำบล {activeProfile.address.subdistrict || '-'}{' '}
-                เขต/อำเภอ {activeProfile.address.district || '-'}{' '}
-                จังหวัด {activeProfile.address.province || '-'}{' '}
-                {activeProfile.address.postalCode}
-              </p>
+
+              <div className="rounded-xl border border-sky-100 bg-sky-50/40 p-4 text-sm space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
+                    <Building2 className="h-3.5 w-3.5 text-sky-600" />
+                    <span>โรงพยาบาลประจำตัว / แพทย์ผู้ดูแล</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowViewHospitalSuggestions((s) => !s)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>
+                      {activeProfile.primaryHospital?.trim()
+                        ? 'อัปเดตคำแนะนำตามที่อยู่'
+                        : 'ดูคำแนะนำตามที่อยู่'}
+                    </span>
+                  </button>
+                </div>
+                <p className="font-medium text-slate-900">
+                  {activeProfile.primaryHospital?.trim() || 'ยังไม่ได้ระบุ (กดแก้ไขเพื่อกรอกเอง หรือดูคำแนะนำตามที่อยู่)'}
+                </p>
+                <div className="space-y-2 border-t border-sky-100 pt-2.5">
+                  <label
+                    htmlFor="maps-hospital-search-box"
+                    className="block text-[11px] font-semibold text-slate-600"
+                  >
+                    ช่องค้นหาโรงพยาบาลบน Google Maps (ปรับคำค้นหาเองได้)
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="maps-hospital-search-box"
+                        type="text"
+                        value={customMapsKeyword}
+                        onChange={(e) => setCustomMapsKeyword(e.target.value)}
+                        placeholder={formatHospitalSearchQuery(activeProfile.address)}
+                        className="w-full rounded-xl border border-sky-200 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-800 focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <a
+                      href={
+                        customMapsKeyword.trim()
+                          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                              customMapsKeyword.trim()
+                            )}`
+                          : buildGoogleMapsHospitalSearchUrl(activeProfile.address)
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-teal-700 whitespace-nowrap"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span>ค้นหาโรงพยาบาลใกล้บ้าน (Google Maps)</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </div>
+              </div>
             </div>
+
+            {/* Separate Non-Destructive Hospital Recommendation Banner */}
+            {(showViewHospitalSuggestions || !activeProfile.primaryHospital?.trim()) && (
+              <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-teal-950">
+                      คำแนะนำโรงพยาบาลและหน่วยบริการตามที่อยู่ ({activeProfile.address.district ? `${activeProfile.address.district}, ` : ''}
+                      {activeProfile.address.province})
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      {activeProfile.primaryHospital?.trim()
+                        ? 'ข้อมูลโรงพยาบาลเดิมของคุณยังคงปลอดภัย — หากต้องการเปลี่ยน ระบบจะให้กดยืนยันก่อนอัปเดตทุกครั้ง'
+                        : 'เลือกจากโรงพยาบาลรัฐ/ศูนย์บริการสาธารณสุขในพื้นที่ หรือกดแก้ไขข้อมูลเพื่อพิมพ์ระบุชื่อเอง'}
+                    </p>
+                  </div>
+                  {showViewHospitalSuggestions && (
+                    <button
+                      type="button"
+                      onClick={() => setShowViewHospitalSuggestions(false)}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                    >
+                      ซ่อนคำแนะนำ
+                    </button>
+                  )}
+                </div>
+
+                {activeHospitalMatches.allMatches.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-teal-200 bg-white p-3.5 text-xs text-slate-600">
+                    ยังไม่พบข้อมูลโรงพยาบาลแนะนำเฉพาะสำหรับพื้นที่{' '}
+                    <strong>
+                      {activeProfile.address.district ? `${activeProfile.address.district}, ` : ''}
+                      {activeProfile.address.province}
+                    </strong>{' '}
+                    ในตารางอ้างอิง คุณสามารถกดปุ่ม &ldquo;แก้ไขข้อมูล&rdquo; เพื่อกรอกชื่อโรงพยาบาลหรือแพทย์ผู้ดูแลเองได้โดยอิสระ
+                  </div>
+                ) : (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {activeHospitalMatches.allMatches.slice(0, 6).map((h) => {
+                      const isExact = activeHospitalMatches.exactDistrictMatches.some(
+                        (m) => m.id === h.id
+                      );
+                      return (
+                        <div
+                          key={h.id}
+                          className="flex flex-col justify-between gap-2 rounded-xl border border-teal-100 bg-white p-3"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="text-xs font-semibold text-slate-900">{h.name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {h.type} &middot; {isExact ? `เขต/อ. ${h.district} (ตรงพื้นที่)` : `จ.${h.province}`}
+                            </div>
+                            {h.note && <div className="text-[11px] text-slate-400">{h.note}</div>}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <a
+                              href={`tel:${h.phone}`}
+                              className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-sky-700 hover:underline tabular-nums"
+                            >
+                              <Phone className="h-3 w-3" />
+                              <span>{h.phone}</span>
+                            </a>
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleApplySuggestionToActiveProfile(h)}
+                              className="rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {activeProfile.primaryHospital?.trim()
+                                ? 'อัปเดตคำแนะนำตามที่อยู่'
+                                : 'เลือกใช้โรงพยาบาลนี้'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right Column: Emergency Card matched to Address */}
@@ -785,6 +1218,12 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
         </div>
       )}
 
+      {/* Deletion Evidence Log Section */}
+      <DeletionEvidencePanel
+        deletionLogs={deletionLogs}
+        highlightId={lastDeletionEvidence?.id}
+      />
+
       <ConfirmDialog
         open={pendingConfirmSave}
         title="ยืนยันการบันทึกข้อมูลบุคคลลง Google Sheet?"
@@ -796,12 +1235,33 @@ export const ProfileManager: React.FC<ProfileManagerProps> = ({
 
       <ConfirmDialog
         open={!!pendingDeleteProfile}
-        title="ยืนยันการลบข้อมูลบุคคล?"
+        title="ยืนยันการลบข้อมูลผู้ใช้งาน?"
         description={`คุณต้องการลบข้อมูลของ "${pendingDeleteProfile?.fullName || ''}" (รหัส ${pendingDeleteProfile?.runNumber || ''}) รวมถึงประวัติค่าสุขภาพ แพทย์ และนัดหมายที่เกี่ยวข้องทั้งหมดใช่หรือไม่`}
-        confirmLabel="ลบข้อมูล"
+        confirmLabel="ยืนยันลบผู้ใช้งาน"
         tone="danger"
+        showReasonInput
+        reasonValue={deleteReason}
+        onReasonChange={setDeleteReason}
         onConfirm={executeDelete}
-        onCancel={() => setPendingDeleteProfile(null)}
+        onCancel={() => {
+          setPendingDeleteProfile(null);
+          setDeleteReason('');
+        }}
+      />
+
+      <ConfirmDialog
+        open={!!pendingHospitalUpdate}
+        title="ยืนยันการอัปเดตโรงพยาบาลประจำตัว?"
+        description={
+          pendingHospitalUpdate?.targetMode === 'draft'
+            ? `ช่องโรงพยาบาลประจำตัวมีข้อมูลเดิมอยู่แล้ว ("${draft.primaryHospital || ''}") คุณต้องการเปลี่ยนเป็น "${pendingHospitalUpdate.suggestion.name}" ใช่หรือไม่`
+            : activeProfile?.primaryHospital?.trim()
+              ? `โปรไฟล์ "${activeProfile.fullName}" มีโรงพยาบาลประจำตัวเดิมอยู่แล้ว ("${activeProfile.primaryHospital}") คุณต้องการอัปเดตเป็น "${pendingHospitalUpdate?.suggestion.name || ''}"${isGoogleMode ? ' และซิงก์ลง Google Sheet' : ''} ใช่หรือไม่`
+              : `ยืนยันเลือก "${pendingHospitalUpdate?.suggestion.name || ''}" เป็นโรงพยาบาลประจำตัวของ "${activeProfile?.fullName || ''}"${isGoogleMode ? ' และบันทึกลง Google Sheet' : ''} ใช่หรือไม่`
+        }
+        confirmLabel="ยืนยันอัปเดต"
+        onConfirm={executeHospitalUpdate}
+        onCancel={() => setPendingHospitalUpdate(null)}
       />
     </div>
   );

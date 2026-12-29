@@ -25,7 +25,7 @@ interface HealthLogViewProps {
   onSelectProfile: (id: string) => void;
   healthLogs: HealthLog[];
   onSaveLog: (log: HealthLog, isNew: boolean) => Promise<void>;
-  onDeleteLog: (id: string) => Promise<void>;
+  onDeleteLog: (id: string, reason?: string) => Promise<void>;
   isGoogleMode: boolean;
 }
 
@@ -69,6 +69,7 @@ export const HealthLogView: React.FC<HealthLogViewProps> = ({
     null
   );
   const [pendingDeleteLog, setPendingDeleteLog] = useState<HealthLog | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Optional user Gemini key (stored strictly in browser localStorage)
@@ -164,8 +165,10 @@ export const HealthLogView: React.FC<HealthLogViewProps> = ({
   const executeDelete = async () => {
     if (!pendingDeleteLog) return;
     const id = pendingDeleteLog.id;
+    const reason = deleteReason;
     setPendingDeleteLog(null);
-    await onDeleteLog(id);
+    setDeleteReason('');
+    await onDeleteLog(id, reason);
   };
 
   const handleSaveGeminiKey = (val: string) => {
@@ -629,7 +632,10 @@ export const HealthLogView: React.FC<HealthLogViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPendingDeleteLog(log)}
+                          onClick={() => {
+                            setDeleteReason('');
+                            setPendingDeleteLog(log);
+                          }}
                           className="ml-1 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                           title="ลบ"
                         >
@@ -662,8 +668,14 @@ export const HealthLogView: React.FC<HealthLogViewProps> = ({
         description={`คุณต้องการลบรายการบันทึกวันที่ ${pendingDeleteLog ? formatThaiDateTime(pendingDeleteLog.recordedAt) : ''} ใช่หรือไม่`}
         confirmLabel="ลบรายการ"
         tone="danger"
+        showReasonInput
+        reasonValue={deleteReason}
+        onReasonChange={setDeleteReason}
         onConfirm={executeDelete}
-        onCancel={() => setPendingDeleteLog(null)}
+        onCancel={() => {
+          setPendingDeleteLog(null);
+          setDeleteReason('');
+        }}
       />
     </div>
   );

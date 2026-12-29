@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Building2,
   Edit3,
+  ExternalLink,
   MapPin,
   Phone,
   Plus,
@@ -9,6 +10,7 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { buildGoogleMapsHospitalSearchUrl } from '../data/hospitalSuggestions';
 import {
   BUILTIN_LOCAL_EMERGENCY_UNITS,
   NATIONAL_EMERGENCY_HOTLINES,
@@ -263,14 +265,30 @@ export const EmergencyPanel: React.FC<EmergencyPanelProps> = ({
               ค้นหาตามจังหวัดและเขต/อำเภอ หรือเพิ่ม/แก้ไขเบอร์ฉุกเฉินในพื้นที่ของคุณเองได้
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openAddForm}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            <span>เพิ่ม/แก้ไขเบอร์ในพื้นที่</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildGoogleMapsHospitalSearchUrl({
+                subdistrict: activeProfile?.address.subdistrict,
+                district: districtFilter || activeProfile?.address.district,
+                province: selectedProvince,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 whitespace-nowrap"
+            >
+              <MapPin className="h-4 w-4 text-teal-700" />
+              <span>ค้นหาบน Google Maps</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <button
+              type="button"
+              onClick={openAddForm}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-sky-700 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>เพิ่ม/แก้ไขเบอร์ในพื้นที่</span>
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

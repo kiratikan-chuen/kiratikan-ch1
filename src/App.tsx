@@ -34,6 +34,7 @@ import {
   AppTab,
   Appointment,
   AuthMode,
+  DeletionLog,
   Doctor,
   GoogleUserInfo,
   HealthDatabase,
@@ -51,14 +52,23 @@ const EMPTY_DB: HealthDatabase = {
   healthLogs: [],
   doctors: [],
   appointments: [],
+  deletionLogs: [],
 };
 
 function loadDemoDatabase(): HealthDatabase {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as HealthDatabase;
-      if (Array.isArray(parsed.profiles)) return parsed;
+      const parsed = JSON.parse(raw) as Partial<HealthDatabase>;
+      if (Array.isArray(parsed.profiles)) {
+        return {
+          profiles: parsed.profiles,
+          healthLogs: Array.isArray(parsed.healthLogs) ? parsed.healthLogs : [],
+          doctors: Array.isArray(parsed.doctors) ? parsed.doctors : [],
+          appointments: Array.isArray(parsed.appointments) ? parsed.appointments : [],
+          deletionLogs: Array.isArray(parsed.deletionLogs) ? parsed.deletionLogs : [],
+        };
+      }
     }
   } catch {
     // ignore storage errors
@@ -255,18 +265,66 @@ export default function App() {
     await persistDatabaseChange(nextDb);
   };
 
-  const handleDeleteProfile = async (id: string) => {
+  const createDeletionEvidence = (params: {
+    targetType: DeletionLog['targetType'];
+    targetId: string;
+    targetRunNumber: string;
+    targetName: string;
+    reason?: string;
+    snapshotSummary: string;
+  }): DeletionLog => {
+    const now = new Date();
+    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return {
+      id: `del-${Date.now()}-${rand}`,
+      evidenceCode: `DEL-${ymd}-${rand}`,
+      deletedAt: now.toISOString(),
+      actor: googleUser
+        ? `${googleUser.name} (${googleUser.email})`
+        : 'ผู้ใช้งานโหมดทดลอง (Local Demo)',
+      targetType: params.targetType,
+      targetId: params.targetId,
+      targetRunNumber: params.targetRunNumber,
+      targetName: params.targetName,
+      reason: params.reason?.trim() || 'ไม่ได้ระบุเหตุผลเพิ่มเติม',
+      storageMode: authMode === 'google' ? 'Google Sheet' : 'Local Demo',
+      snapshotSummary: params.snapshotSummary,
+    };
+  };
+
+  const handleDeleteProfile = async (id: string, reason?: string): Promise<DeletionLog | null> => {
+    const target = db.profiles.find((p) => p.id === id);
+    if (!target) return null;
+
+    const removedLogsCount = db.healthLogs.filter((l) => l.profileId === id).length;
+    const removedDoctorsCount = db.doctors.filter((d) => d.profileId === id).length;
+    const removedAppointmentsCount = db.appointments.filter((a) => a.profileId === id).length;
+
+    const evidence = createDeletionEvidence({
+      targetType: 'ผู้ใช้งาน (Profile)',
+      targetId: target.id,
+      targetRunNumber: target.runNumber,
+      targetName: target.fullName,
+      reason,
+      snapshotSummary: `ลบโปรไฟล์ ${target.fullName} (รหัส ${target.runNumber}) พร้อมบันทึกสุขภาพ ${removedLogsCount} รายการ, แพทย์ ${removedDoctorsCount} ราย, นัดหมาย ${removedAppointmentsCount} รายการ`,
+    });
+
     const nextProfiles = db.profiles.filter((p) => p.id !== id);
     const nextDb: HealthDatabase = {
       profiles: nextProfiles,
       healthLogs: db.healthLogs.filter((l) => l.profileId !== id),
       doctors: db.doctors.filter((d) => d.profileId !== id),
       appointments: db.appointments.filter((a) => a.profileId !== id),
+      deletionLogs: [evidence, ...(db.deletionLogs || [])],
     };
     if (activeProfileId === id) {
       setActiveProfileId(nextProfiles[0]?.id || '');
     }
     await persistDatabaseChange(nextDb);
+    return evidence;
   };
 
   const handleSaveLog = async (log: HealthLog, isNew: boolean) => {
@@ -276,9 +334,24 @@ export default function App() {
     await persistDatabaseChange({ ...db, healthLogs: nextLogs });
   };
 
-  const handleDeleteLog = async (id: string) => {
+  const handleDeleteLog = async (id: string, reason?: string) => {
+    const target = db.healthLogs.find((l) => l.id === id);
+    const prof = target ? db.profiles.find((p) => p.id === target.profileId) : undefined;
     const nextLogs = db.healthLogs.filter((l) => l.id !== id);
-    await persistDatabaseChange({ ...db, healthLogs: nextLogs });
+    const nextDeletionLogs = target
+      ? [
+          createDeletionEvidence({
+            targetType: 'บันทึกค่าสุขภาพ',
+            targetId: target.id,
+            targetRunNumber: prof?.runNumber || '',
+            targetName: `${prof?.fullName || 'ไม่ระบุบุคคล'} (${target.recordedAt})`,
+            reason,
+            snapshotSummary: `ความดัน ${target.systolic}/${target.diastolic} mmHg, ชีพจร ${target.heartRate} bpm`,
+          }),
+          ...(db.deletionLogs || []),
+        ]
+      : db.deletionLogs || [];
+    await persistDatabaseChange({ ...db, healthLogs: nextLogs, deletionLogs: nextDeletionLogs });
   };
 
   const handleSaveDoctor = async (doctor: Doctor, isNew: boolean) => {
@@ -288,9 +361,24 @@ export default function App() {
     await persistDatabaseChange({ ...db, doctors: nextDoctors });
   };
 
-  const handleDeleteDoctor = async (id: string) => {
+  const handleDeleteDoctor = async (id: string, reason?: string) => {
+    const target = db.doctors.find((d) => d.id === id);
+    const prof = target ? db.profiles.find((p) => p.id === target.profileId) : undefined;
     const nextDoctors = db.doctors.filter((d) => d.id !== id);
-    await persistDatabaseChange({ ...db, doctors: nextDoctors });
+    const nextDeletionLogs = target
+      ? [
+          createDeletionEvidence({
+            targetType: 'แพทย์ผู้รักษา',
+            targetId: target.id,
+            targetRunNumber: prof?.runNumber || '',
+            targetName: target.name,
+            reason,
+            snapshotSummary: `${target.specialty || 'ไม่ระบุสาขา'} · ${target.hospital || 'ไม่ระบุโรงพยาบาล'}`,
+          }),
+          ...(db.deletionLogs || []),
+        ]
+      : db.deletionLogs || [];
+    await persistDatabaseChange({ ...db, doctors: nextDoctors, deletionLogs: nextDeletionLogs });
   };
 
   const handleSaveAppointment = async (appointment: Appointment, isNew: boolean) => {
@@ -300,9 +388,28 @@ export default function App() {
     await persistDatabaseChange({ ...db, appointments: nextApts });
   };
 
-  const handleDeleteAppointment = async (id: string) => {
+  const handleDeleteAppointment = async (id: string, reason?: string) => {
+    const target = db.appointments.find((a) => a.id === id);
+    const prof = target ? db.profiles.find((p) => p.id === target.profileId) : undefined;
     const nextApts = db.appointments.filter((a) => a.id !== id);
-    await persistDatabaseChange({ ...db, appointments: nextApts });
+    const nextDeletionLogs = target
+      ? [
+          createDeletionEvidence({
+            targetType: 'นัดหมายแพทย์',
+            targetId: target.id,
+            targetRunNumber: prof?.runNumber || '',
+            targetName: target.topic,
+            reason,
+            snapshotSummary: `วันเวลานัด ${target.appointmentAt} (สถานะ: ${target.status})`,
+          }),
+          ...(db.deletionLogs || []),
+        ]
+      : db.deletionLogs || [];
+    await persistDatabaseChange({
+      ...db,
+      appointments: nextApts,
+      deletionLogs: nextDeletionLogs,
+    });
   };
 
   if (authMode === 'signed_out') {
@@ -556,6 +663,7 @@ export default function App() {
               onSelectProfile={setActiveProfileId}
               onSaveProfile={handleSaveProfile}
               onDeleteProfile={handleDeleteProfile}
+              deletionLogs={db.deletionLogs || []}
               customEmergencyUnits={customEmergencyUnits}
               onGoToEmergency={() => setActiveTab('emergency')}
               isGoogleMode={authMode === 'google'}

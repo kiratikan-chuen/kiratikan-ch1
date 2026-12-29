@@ -8,9 +8,20 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: 'danger' | 'primary';
+  showReasonInput?: boolean;
+  reasonValue?: string;
+  onReasonChange?: (val: string) => void;
+  reasonPlaceholder?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
+
+const PRESET_DELETE_REASONS = [
+  'ข้อมูลซ้ำซ้อน',
+  'กรอกข้อมูลผิดพลาด',
+  'ผู้ใช้งานขอลบข้อมูล',
+  'เปลี่ยนบัญชีจัดเก็บข้อมูล',
+];
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   open,
@@ -19,6 +30,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   confirmLabel = 'ยืนยันดำเนินการ',
   cancelLabel = 'ยกเลิก',
   tone = 'primary',
+  showReasonInput = false,
+  reasonValue = '',
+  onReasonChange,
+  reasonPlaceholder = 'ระบุเหตุผลการลบข้อมูล (เพื่อบันทึกเป็นหลักฐาน)',
   onConfirm,
   onCancel,
 }) => {
@@ -56,6 +71,41 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         </div>
 
         <p className="mt-3 text-sm leading-relaxed text-slate-600">{description}</p>
+
+        {showReasonInput && onReasonChange && (
+          <div className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <label
+              htmlFor="delete-reason-input"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              เหตุผลการลบข้อมูล (ระบบจะบันทึกไว้เป็นหลักฐานการดำเนินการ)
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {PRESET_DELETE_REASONS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onReasonChange(preset)}
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    reasonValue === preset
+                      ? 'border-sky-500 bg-sky-50 text-sky-800'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <input
+              id="delete-reason-input"
+              type="text"
+              value={reasonValue}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder={reasonPlaceholder}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+            />
+          </div>
+        )}
 
         <div className="mt-6 flex items-center justify-end gap-3">
           <button

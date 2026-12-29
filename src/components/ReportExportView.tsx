@@ -397,6 +397,9 @@ export const ReportExportView: React.FC<ReportExportViewProps> = ({
               </div>
               <div>โรคประจำตัว: {activeProfile.chronicDiseases || '-'}</div>
               <div>ยาประจำ: {activeProfile.regularMedications || '-'}</div>
+              <div>
+                โรงพยาบาลประจำตัว / แพทย์ผู้ดูแล: {activeProfile.primaryHospital?.trim() || '-'}
+              </div>
             </div>
 
             <div
