@@ -1,0 +1,6 @@
+{
+  "name": "บันทึกสุขภาพประจำตัว",
+  "description": "เว็บแอปพลิเคชันบันทึกสุขภาพประจำตัว ซิงก์กับ Google Drive และ Google Sheets ของผู้ใช้เอง พร้อมระบบสายด่วนฉุกเฉิน กราฟแนวโน้ม และส่งออกรายงาน A4 — Developed by Kiratikan Chuencham",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
